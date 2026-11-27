@@ -228,5 +228,71 @@
       "task": "Show the names of all customers who bought something from the stationery category. Hint: a subquery inside a subquery.",
       "answer": "SELECT name FROM customers WHERE id IN (SELECT customer_id FROM orders WHERE product_id IN (SELECT id FROM products WHERE category = 'stationery')) ORDER BY name;  gives Ada, Barbara, Edsger, Grace and Tim."
     }
+  },
+  "09": {
+    "title": "Relationships and joins",
+    "intro": "Run steps 1 and 2 first: they add a customer and a product that lecture 09 needs. Then run the rest in order. Steps 3 and 6 show errors on purpose. \"Reset database\" brings the original shop back.",
+    "steps": [
+      {
+        "label": "New arrival 1: Donald, a customer without orders",
+        "sql": "INSERT INTO customers VALUES (13, 'Donald', 'Stanford');"
+      },
+      {
+        "label": "New arrival 2: a stapler nobody has bought",
+        "sql": "INSERT INTO products VALUES (11, 'Stapler', 9.50, 'stationery');"
+      },
+      {
+        "label": "The foreign key refuses customer 99",
+        "sql": "INSERT INTO orders VALUES (21, 99, 1, 1, '2025-05-01');"
+      },
+      {
+        "label": "Without a join condition: every combination",
+        "sql": "SELECT count(*) FROM customers CROSS JOIN orders;"
+      },
+      {
+        "label": "JOIN: names next to orders",
+        "sql": "SELECT customers.name, orders.product_id, orders.quantity\nFROM orders\nJOIN customers ON orders.customer_id = customers.id\nORDER BY orders.id\nLIMIT 5;"
+      },
+      {
+        "label": "The ambiguous column error",
+        "sql": "SELECT id, name FROM orders\nJOIN customers ON customer_id = customers.id;"
+      },
+      {
+        "label": "Three tables: customer, product, quantity",
+        "sql": "SELECT c.name, p.name AS product, o.quantity\nFROM orders AS o\nJOIN customers AS c ON o.customer_id = c.id\nJOIN products AS p ON o.product_id = p.id\nORDER BY o.id\nLIMIT 5;"
+      },
+      {
+        "label": "JOIN keeps matching rows only",
+        "sql": "SELECT count(*) FROM customers AS c\nJOIN orders AS o ON o.customer_id = c.id;"
+      },
+      {
+        "label": "LEFT JOIN keeps Donald",
+        "sql": "SELECT c.name, o.id AS order_id\nFROM customers AS c\nLEFT JOIN orders AS o ON o.customer_id = c.id\nORDER BY c.id DESC\nLIMIT 3;"
+      },
+      {
+        "label": "Who never ordered? LEFT JOIN + IS NULL",
+        "sql": "SELECT c.name\nFROM customers AS c\nLEFT JOIN orders AS o ON o.customer_id = c.id\nWHERE o.id IS NULL;"
+      },
+      {
+        "label": "The COUNT trap: count(*) vs count(o.id)",
+        "sql": "SELECT c.name, count(*) AS wrong, count(o.id) AS orders\nFROM customers AS c\nLEFT JOIN orders AS o ON o.customer_id = c.id\nGROUP BY c.id, c.name\nORDER BY orders, c.name\nLIMIT 3;"
+      },
+      {
+        "label": "The WHERE trap: Donald disappears",
+        "sql": "SELECT c.name, o.product_id\nFROM customers AS c\nLEFT JOIN orders AS o ON o.customer_id = c.id\nWHERE o.product_id = 3;"
+      },
+      {
+        "label": "The fix: put the condition in ON",
+        "sql": "SELECT c.name, o.product_id\nFROM customers AS c\nLEFT JOIN orders AS o ON o.customer_id = c.id AND o.product_id = 3\nORDER BY c.id\nLIMIT 4;"
+      },
+      {
+        "label": "Finally: big buyers with names and items",
+        "sql": "SELECT c.name, sum(o.quantity) AS items\nFROM customers AS c\nJOIN orders AS o ON o.customer_id = c.id\nGROUP BY c.id, c.name\nHAVING sum(o.quantity) > 5\nORDER BY items DESC, c.name;"
+      }
+    ],
+    "exercise": {
+      "task": "List every product with the total number of units sold, including products nobody bought (show 0 for them). Hint: LEFT JOIN, sum and coalesce.",
+      "answer": "SELECT p.name, coalesce(sum(o.quantity), 0) AS units FROM products AS p LEFT JOIN orders AS o ON o.product_id = p.id GROUP BY p.id, p.name ORDER BY units DESC, p.name;  The Stapler shows 0."
+    }
   }
 }

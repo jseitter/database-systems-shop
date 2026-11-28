@@ -294,5 +294,87 @@
       "task": "List every product with the total number of units sold, including products nobody bought (show 0 for them). Hint: LEFT JOIN, sum and coalesce.",
       "answer": "SELECT p.name, coalesce(sum(o.quantity), 0) AS units FROM products AS p LEFT JOIN orders AS o ON o.product_id = p.id GROUP BY p.id, p.name ORDER BY units DESC, p.name;  The Stapler shows 0."
     }
+  },
+  "10": {
+    "title": "Designing a schema",
+    "intro": "Run the steps in order: they build a flat order sheet and then change it on purpose to show what goes wrong. Step 17 shows an error on purpose. \"Reset database\" brings the original shop back.",
+    "steps": [
+      {
+        "label": "Build one big table: the order sheet",
+        "sql": "CREATE TABLE order_sheet AS\nSELECT o.id, c.name AS customer, c.city, p.name AS product, p.price, o.quantity\nFROM orders AS o\nJOIN customers AS c ON o.customer_id = c.id\nJOIN products AS p ON o.product_id = p.id;"
+      },
+      {
+        "label": "A first look at the sheet",
+        "sql": "SELECT * FROM order_sheet ORDER BY id LIMIT 5;"
+      },
+      {
+        "label": "Ada, four times",
+        "sql": "SELECT id, customer, city, product FROM order_sheet\nWHERE customer = 'Ada' ORDER BY id;"
+      },
+      {
+        "label": "How often is London stored?",
+        "sql": "SELECT count(*) FROM order_sheet WHERE city = 'London';"
+      },
+      {
+        "label": "Ada moves, but only one row is changed",
+        "sql": "UPDATE order_sheet SET city = 'Cambridge' WHERE id = 1;"
+      },
+      {
+        "label": "Which city is true?",
+        "sql": "SELECT DISTINCT customer, city FROM order_sheet\nWHERE customer = 'Ada';"
+      },
+      {
+        "label": "Delete the gift card order",
+        "sql": "DELETE FROM order_sheet WHERE id = 14;"
+      },
+      {
+        "label": "The gift card's price is gone",
+        "sql": "SELECT * FROM order_sheet WHERE product = 'Gift card';"
+      },
+      {
+        "label": "The same move in the real shop: one row",
+        "sql": "UPDATE customers SET city = 'Cambridge' WHERE id = 1;"
+      },
+      {
+        "label": "All of Ada's orders follow",
+        "sql": "SELECT c.name, c.city, count(*) AS orders\nFROM customers AS c JOIN orders AS o ON o.customer_id = c.id\nWHERE c.id = 1 GROUP BY c.id, c.name, c.city;"
+      },
+      {
+        "label": "A typo: 'Stationery' with a capital S",
+        "sql": "INSERT INTO products VALUES (11, 'Stapler', 9.50, 'Stationery');"
+      },
+      {
+        "label": "Now there are two stationery groups",
+        "sql": "SELECT category, count(*) FROM products\nGROUP BY category ORDER BY count(*) DESC, category NULLS LAST;"
+      },
+      {
+        "label": "Take the typo out again",
+        "sql": "DELETE FROM products WHERE id = 11;"
+      },
+      {
+        "label": "Reference data: a table of categories",
+        "sql": "CREATE TABLE categories (name text PRIMARY KEY);"
+      },
+      {
+        "label": "The allowed categories",
+        "sql": "INSERT INTO categories VALUES ('electronics'), ('home'), ('stationery'), ('travel');"
+      },
+      {
+        "label": "Products must use a listed category",
+        "sql": "ALTER TABLE products\nADD FOREIGN KEY (category) REFERENCES categories (name);"
+      },
+      {
+        "label": "The typo is refused now",
+        "sql": "INSERT INTO products VALUES (11, 'Stapler', 9.50, 'Stationery');"
+      },
+      {
+        "label": "Metadata: the database describes itself",
+        "sql": "SELECT table_name, column_name, data_type\nFROM information_schema.columns\nWHERE table_name = 'customers'\nORDER BY ordinal_position;"
+      }
+    ],
+    "exercise": {
+      "task": "After step 5, find every customer who appears with more than one city in the order sheet. Hint: GROUP BY customer and count(DISTINCT city).",
+      "answer": "SELECT customer FROM order_sheet GROUP BY customer HAVING count(DISTINCT city) > 1;  gives Ada: London and Cambridge at the same time."
+    }
   }
 }

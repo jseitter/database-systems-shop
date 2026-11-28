@@ -88,6 +88,10 @@ export function table(fields, rows, { title, footer = true } = {}) {
 }
 
 // The status line psql prints after a statement without a result table (INSERT 0 1, CREATE TABLE, ...).
+// CREATE TABLE name AS SELECT ...: psql reports the copied rows ("SELECT 20"); PGlite does not, so run() counts them
+const CTAS = /^\s*CREATE\s+(?:(?:TEMP|TEMPORARY|UNLOGGED)\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?("[^"]+"|[\w.]+)(?:\s*\([^)]*\))?\s+AS\s+\(?\s*(?:SELECT|WITH|VALUES|TABLE)\b/i;
+const ctasTable = (sql) => (sql.replace(/--[^\n]*/g, "").replace(/\/\*[\s\S]*?\*\//g, "").match(CTAS) || [])[1];
+
 export function tag(sql, res) {
   const words = sql.replace(/--[^\n]*/g, "").replace(/\/\*[\s\S]*?\*\//g, "").trim().split(/\s+/).map((x) => x.toUpperCase());
   const n = res.affectedRows ?? 0;
@@ -98,6 +102,7 @@ export function tag(sql, res) {
   if (a === "BEGIN" || a === "START") return "BEGIN";
   if (a === "END") return "COMMIT";
   if (a === "ABORT") return "ROLLBACK";
+  if (ctasTable(sql)) return `SELECT ${n}`;   // run() puts the copied row count into affectedRows
   if (["CREATE", "DROP", "ALTER"].includes(a)) {
     const kinds = ["TABLE", "INDEX", "VIEW", "SEQUENCE", "SCHEMA", "FUNCTION", "TYPE", "EXTENSION", "TRIGGER", "DATABASE"];
     let k = words.slice(1).find((x) => kinds.includes(x));
@@ -202,6 +207,8 @@ export async function run(db, input) {
     if (onlyComments(s.sql)) continue;
     try {
       const res = await db.query(s.sql, [], { parsers: await rawParsersFor(db), rowMode: "array" });  // arrays keep columns with the same name (count, count)
+      const ct = !res.fields.length && ctasTable(s.sql);
+      if (ct) res.affectedRows = Number((await db.query(`SELECT count(*) FROM ${ct}`, [], { rowMode: "array" })).rows[0][0]);
       const out = res.fields.length ? table(res.fields, res.rows) : tag(s.sql, res);
       steps.push({ cmd: shown(s.sql), out, ok: true });
     } catch (e) {

@@ -1,6 +1,6 @@
 // Shop playground: loads the shop database into PGlite and runs what the viewer types, printed like psql.
 import { PGlite } from "https://cdn.jsdelivr.net/npm/@electric-sql/pglite@0.5.16/dist/index.js";
-import { run } from "./psql.js";
+import { run, txMark } from "./psql.js";
 
 const $ = (id) => document.getElementById(id);
 const log = $("log"), sql = $("sql"), status = $("status"), runBtn = $("run");
@@ -67,12 +67,13 @@ async function execute(text) {
     for (const s of steps) {
       const entry = el("div", "entry");
       const cmd = el("div", "cmd");
-      cmd.append(el("span", "prompt", "shop=# "), s.cmd.replace(/\n/g, "\nshop-# "));
+      cmd.append(el("span", "prompt", `shop=${s.mark}# `), s.cmd.replace(/\n/g, `\nshop-${s.mark}# `));
       entry.append(cmd, el("div", "out" + (s.ok ? "" : " err"), s.out));
       log.append(entry);
     }
     if (!steps.length) say("Nothing to run: write a statement and end it with ;");
     markDone(text);
+    document.querySelector("label[for=sql]").textContent = `shop=${txMark(db)}#`;   // the prompt shows the transaction state
     if (/\b(CREATE|DROP|ALTER)\b/i.test(text)) await refreshTables();
   } catch (e) {
     say("Something went wrong: " + e.message);
@@ -101,13 +102,19 @@ $("reset").onclick = async () => {
   busy = false;
   await start();
   document.querySelectorAll(".steps button.done").forEach((b) => b.classList.remove("done"));
+  document.querySelector("label[for=sql]").textContent = "shop=#";
   say("Reset done: the original shop data is back.");
 };
 
 // ---------- lecture steps ----------
 let examples = {};
+// Several steps can have the same SQL (BEGIN;): mark the step that was clicked, else the first open one with this text.
+let picked = null;
 function markDone(text) {
-  document.querySelectorAll(".steps button").forEach((b) => { if (b.dataset.sql === text) b.classList.add("done"); });
+  const same = [...document.querySelectorAll(".steps button")].filter((b) => b.dataset.sql === text);
+  const b = same.includes(picked) ? picked : same.find((x) => !x.classList.contains("done"));
+  if (b) b.classList.add("done");
+  picked = null;
 }
 function showEpisode(ep) {
   const x = examples[ep]; if (!x) return;
@@ -117,7 +124,7 @@ function showEpisode(ep) {
     const li = el("li"), b = el("button");
     b.type = "button"; b.dataset.sql = s.sql;
     b.append(el("span", "", s.label), el("code", "", s.sql));
-    b.onclick = () => { sql.value = s.sql; sql.focus(); };
+    b.onclick = () => { sql.value = s.sql; sql.focus(); picked = b; };
     b.ondblclick = () => { execute(s.sql); sql.value = ""; };
     li.append(b); list.append(li);
   }

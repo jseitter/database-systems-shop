@@ -450,5 +450,79 @@
       "task": "Reset the database. Raise the price of every travel product by 5.00, but look first: run a SELECT with your WHERE before you run the UPDATE. Then add a rule so that an order quantity can never be zero or negative.",
       "answer": "SELECT id, name, price FROM products WHERE category = 'travel';  (Backpack, Water bottle)\nUPDATE products SET price = price + 5 WHERE category = 'travel';  gives UPDATE 2\nALTER TABLE orders ADD CHECK (quantity > 0);"
     }
+  },
+  "12": {
+    "title": "Transactions: all or nothing",
+    "intro": "Run the steps in order: they belong together, like one psql session. Watch the prompt: shop=*# means you are inside a transaction, shop=!# means the transaction has failed. Steps 8 and 9 show errors on purpose. \"Reset database\" brings the original shop back.",
+    "steps": [
+      {
+        "label": "Start a transaction",
+        "sql": "BEGIN;"
+      },
+      {
+        "label": "The forgotten WHERE (inside the transaction)",
+        "sql": "UPDATE products SET price = 0.99;"
+      },
+      {
+        "label": "Look at the damage",
+        "sql": "SELECT id, name, price FROM products\nORDER BY id LIMIT 3;"
+      },
+      {
+        "label": "Undo it all: ROLLBACK",
+        "sql": "ROLLBACK;"
+      },
+      {
+        "label": "The old prices are back",
+        "sql": "SELECT id, name, price FROM products\nORDER BY id LIMIT 3;"
+      },
+      {
+        "label": "Grace's order: start a transaction",
+        "sql": "BEGIN;"
+      },
+      {
+        "label": "Order line 1: headphones",
+        "sql": "INSERT INTO orders (id, customer_id, product_id, ordered_on)\nVALUES (21, 2, 8, '2025-05-02');"
+      },
+      {
+        "label": "Order line 2: a product that does not exist (error)",
+        "sql": "INSERT INTO orders (id, customer_id, product_id, ordered_on)\nVALUES (22, 2, 99, '2025-05-02');"
+      },
+      {
+        "label": "Order line 3: ignored, the transaction is broken (error)",
+        "sql": "INSERT INTO orders (id, customer_id, product_id, ordered_on)\nVALUES (23, 2, 5, '2025-05-02');"
+      },
+      {
+        "label": "COMMIT answers ROLLBACK",
+        "sql": "COMMIT;"
+      },
+      {
+        "label": "Grace's orders: no half order",
+        "sql": "SELECT id, product_id FROM orders\nWHERE customer_id = 2 ORDER BY id;"
+      },
+      {
+        "label": "Once more: start a transaction",
+        "sql": "BEGIN;"
+      },
+      {
+        "label": "Order line 1: headphones",
+        "sql": "INSERT INTO orders (id, customer_id, product_id, ordered_on)\nVALUES (21, 2, 8, '2025-05-02');"
+      },
+      {
+        "label": "Order line 2: the mug, with the right id",
+        "sql": "INSERT INTO orders (id, customer_id, product_id, ordered_on)\nVALUES (22, 2, 5, '2025-05-02');"
+      },
+      {
+        "label": "COMMIT: both rows at once",
+        "sql": "COMMIT;"
+      },
+      {
+        "label": "Grace's orders now",
+        "sql": "SELECT id, product_id FROM orders\nWHERE customer_id = 2 ORDER BY id;"
+      }
+    ],
+    "exercise": {
+      "task": "Reset the database. Start a transaction and raise the price of every stationery product by ten percent. Set a savepoint, then (by mistake) set every price to 0.99. Roll back to the savepoint, commit, and look at all prices. Which ones have changed?",
+      "answer": "BEGIN;\nUPDATE products SET price = price * 1.10 WHERE category = 'stationery';  gives UPDATE 3\nSAVEPOINT before_sale;\nUPDATE products SET price = 0.99;  gives UPDATE 10\nROLLBACK TO before_sale;\nCOMMIT;\nSELECT id, name, price FROM products ORDER BY id;\nOnly the stationery prices changed: Notebook 5.39, Pen 1.32, Pencil case 7.04. ROLLBACK TO undid the 0.99 mistake but kept the ten percent."
+    }
   }
 }

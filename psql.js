@@ -199,23 +199,40 @@ async function meta(db, line) {
 // The statement as echoed in the log: without leading comment lines (they belong to the line before).
 const shown = (sql) => sql.replace(/^(\s*--[^\n]*\n)+/, "").trim();
 
-// Runs everything in `input` and returns [{cmd, out, ok}] - one entry per statement, like psql would print them.
+// Transaction state per database, like psql's prompt shows it: "" idle, "*" in a transaction, "!" failed transaction.
+const txState = new WeakMap();
+export const txMark = (db) => txState.get(db) || "";
+function txAfter(mark, sql, ok) {
+  const w = sql.replace(/--[^\n]*/g, "").trim().toUpperCase().split(/\s+/).map((x) => x.replace(/;$/, ""));
+  if (w[0] === "BEGIN" || w[0] === "START") return mark || "*";
+  if (w[0] === "COMMIT" || w[0] === "END") return "";
+  if (w[0] === "ROLLBACK" || w[0] === "ABORT") return w[1] === "TO" && mark ? "*" : "";
+  return mark && !ok ? "!" : mark;
+}
+
+// Runs everything in `input` and returns [{cmd, out, ok, mark}] - one entry per statement, like psql would print them.
+// mark is the transaction state before the statement (for the prompt: shop=*#).
 export async function run(db, input) {
   const steps = [];
   for (const s of split(input)) {
-    if (s.meta) { steps.push({ cmd: s.meta, out: await meta(db, s.meta), ok: true }); continue; }
+    const mark = txMark(db);
+    if (s.meta) { steps.push({ cmd: s.meta, out: await meta(db, s.meta), ok: true, mark }); continue; }
     if (onlyComments(s.sql)) continue;
+    let step;
     try {
       const res = await db.query(s.sql, [], { parsers: await rawParsersFor(db), rowMode: "array" });  // arrays keep columns with the same name (count, count)
       const ct = !res.fields.length && ctasTable(s.sql);
       if (ct) res.affectedRows = Number((await db.query(`SELECT count(*) FROM ${ct}`, [], { rowMode: "array" })).rows[0][0]);
       // INSERT/UPDATE/DELETE ... RETURNING: psql prints the rows and then the status line
       const dml = /^\s*(INSERT|UPDATE|DELETE|MERGE)\b/i.test(shown(s.sql).replace(/--[^\n]*/g, ""));
-      const out = res.fields.length ? table(res.fields, res.rows) + (dml ? "\n\n" + tag(s.sql, { ...res, affectedRows: res.affectedRows || res.rows.length }) : "") : tag(s.sql, res);
-      steps.push({ cmd: shown(s.sql), out, ok: true });
+      let out = res.fields.length ? table(res.fields, res.rows) + (dml ? "\n\n" + tag(s.sql, { ...res, affectedRows: res.affectedRows || res.rows.length }) : "") : tag(s.sql, res);
+      if (mark === "!" && /^(COMMIT|END)\b/i.test(shown(s.sql))) out = "ROLLBACK";   // COMMIT of a failed transaction rolls back
+      step = { cmd: shown(s.sql), out, ok: true, mark };
     } catch (e) {
-      steps.push({ cmd: shown(s.sql), out: error(e, s.sql), ok: false });
+      step = { cmd: shown(s.sql), out: error(e, s.sql), ok: false, mark };
     }
+    txState.set(db, txAfter(mark, shown(s.sql), step.ok));
+    steps.push(step);
   }
   return steps;
 }

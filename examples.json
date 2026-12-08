@@ -376,5 +376,79 @@
       "task": "After step 5, find every customer who appears with more than one city in the order sheet. Hint: GROUP BY customer and count(DISTINCT city).",
       "answer": "SELECT customer FROM order_sheet GROUP BY customer HAVING count(DISTINCT city) > 1;  gives Ada: London and Cambridge at the same time."
     }
+  },
+  "11": {
+    "title": "Changing data safely",
+    "intro": "Run the steps in order. Steps 4, 10, 13 and 15 show errors on purpose, and step 7 breaks every price on purpose. \"Reset database\" brings the original shop back.",
+    "steps": [
+      {
+        "label": "Insert with a column list: Donald",
+        "sql": "INSERT INTO customers (id, name, city)\nVALUES (13, 'Donald', 'Stanford');"
+      },
+      {
+        "label": "Several rows in one INSERT",
+        "sql": "INSERT INTO customers (id, name, city)\nVALUES (14, 'Niklaus', 'Zurich'), (15, 'Frances', 'New York');"
+      },
+      {
+        "label": "A new order: quantity gets its DEFAULT, RETURNING shows the row",
+        "sql": "INSERT INTO orders (id, customer_id, product_id, ordered_on)\nVALUES (21, 13, 5, '2025-05-02')\nRETURNING *;"
+      },
+      {
+        "label": "No name? NOT NULL refuses it (error on purpose)",
+        "sql": "INSERT INTO customers (id, city) VALUES (16, 'Paris');"
+      },
+      {
+        "label": "Look first: which rows does the WHERE hit?",
+        "sql": "SELECT id, name, price FROM products\nWHERE category = 'stationery' ORDER BY id;"
+      },
+      {
+        "label": "Then change exactly those rows: prices up 10 %",
+        "sql": "UPDATE products SET price = price * 1.10\nWHERE category = 'stationery'\nRETURNING id, name, price;"
+      },
+      {
+        "label": "The forgotten WHERE: every price is 0.99 (on purpose)",
+        "sql": "UPDATE products SET price = 0.99;"
+      },
+      {
+        "label": "See the damage",
+        "sql": "SELECT id, name, price FROM products ORDER BY id LIMIT 4;"
+      },
+      {
+        "label": "Delete one order",
+        "sql": "DELETE FROM orders WHERE id = 21;"
+      },
+      {
+        "label": "Delete Ada? Her orders still point to her (error on purpose)",
+        "sql": "DELETE FROM customers WHERE id = 1;"
+      },
+      {
+        "label": "Delete Donald: no orders left, so it works",
+        "sql": "DELETE FROM customers WHERE id = 13\nRETURNING *;"
+      },
+      {
+        "label": "A rule: prices must be positive",
+        "sql": "ALTER TABLE products ADD CHECK (price > 0);"
+      },
+      {
+        "label": "A negative price is refused (error on purpose)",
+        "sql": "UPDATE products SET price = -5 WHERE id = 2;"
+      },
+      {
+        "label": "A rule: product names are unique",
+        "sql": "ALTER TABLE products ADD UNIQUE (name);"
+      },
+      {
+        "label": "A second Pen is refused (error on purpose)",
+        "sql": "INSERT INTO products VALUES (11, 'Pen', 2.50, 'stationery');"
+      },
+      {
+        "label": "The rules are metadata too (not-null rules left out)",
+        "sql": "SELECT conname, contype FROM pg_constraint\nWHERE conrelid = 'products'::regclass AND contype <> 'n'\nORDER BY conname;"
+      }
+    ],
+    "exercise": {
+      "task": "Reset the database. Raise the price of every travel product by 5.00, but look first: run a SELECT with your WHERE before you run the UPDATE. Then add a rule so that an order quantity can never be zero or negative.",
+      "answer": "SELECT id, name, price FROM products WHERE category = 'travel';  (Backpack, Water bottle)\nUPDATE products SET price = price + 5 WHERE category = 'travel';  gives UPDATE 2\nALTER TABLE orders ADD CHECK (quantity > 0);"
+    }
   }
 }

@@ -209,7 +209,9 @@ export async function run(db, input) {
       const res = await db.query(s.sql, [], { parsers: await rawParsersFor(db), rowMode: "array" });  // arrays keep columns with the same name (count, count)
       const ct = !res.fields.length && ctasTable(s.sql);
       if (ct) res.affectedRows = Number((await db.query(`SELECT count(*) FROM ${ct}`, [], { rowMode: "array" })).rows[0][0]);
-      const out = res.fields.length ? table(res.fields, res.rows) : tag(s.sql, res);
+      // INSERT/UPDATE/DELETE ... RETURNING: psql prints the rows and then the status line
+      const dml = /^\s*(INSERT|UPDATE|DELETE|MERGE)\b/i.test(shown(s.sql).replace(/--[^\n]*/g, ""));
+      const out = res.fields.length ? table(res.fields, res.rows) + (dml ? "\n\n" + tag(s.sql, { ...res, affectedRows: res.affectedRows || res.rows.length }) : "") : tag(s.sql, res);
       steps.push({ cmd: shown(s.sql), out, ok: true });
     } catch (e) {
       steps.push({ cmd: shown(s.sql), out: error(e, s.sql), ok: false });

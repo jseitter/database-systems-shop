@@ -524,5 +524,51 @@
       "task": "Reset the database. Start a transaction and raise the price of every stationery product by ten percent. Set a savepoint, then (by mistake) set every price to 0.99. Roll back to the savepoint, commit, and look at all prices. Which ones have changed?",
       "answer": "BEGIN;\nUPDATE products SET price = price * 1.10 WHERE category = 'stationery';  gives UPDATE 3\nSAVEPOINT before_sale;\nUPDATE products SET price = 0.99;  gives UPDATE 10\nROLLBACK TO before_sale;\nCOMMIT;\nSELECT id, name, price FROM products ORDER BY id;\nOnly the stationery prices changed: Notebook 5.39, Pen 1.32, Pencil case 7.04. ROLLBACK TO undid the 0.99 mistake but kept the ten percent."
     }
+  },
+  "13": {
+    "title": "Going deeper: window functions and WITH",
+    "intro": "Each step is a query of its own; run them in any order. Step 6 shows an error on purpose. Change the queries and see what happens: try rank() instead of row_number(), or PARTITION BY customer_id in the running total.",
+    "steps": [
+      {
+        "label": "The inner step alone: money per customer",
+        "sql": "SELECT o.customer_id, sum(o.quantity * p.price) AS total\nFROM orders o JOIN products p ON p.id = o.product_id\nGROUP BY o.customer_id ORDER BY o.customer_id;"
+      },
+      {
+        "label": "WITH: give it a name, keep the big spenders",
+        "sql": "WITH totals AS (\n  SELECT o.customer_id, sum(o.quantity * p.price) AS total\n  FROM orders o JOIN products p ON p.id = o.product_id\n  GROUP BY o.customer_id\n)\nSELECT c.name, t.total\nFROM totals t JOIN customers c ON c.id = t.customer_id\nWHERE t.total > 60\nORDER BY t.total DESC;"
+      },
+      {
+        "label": "Window function: the category average next to every product",
+        "sql": "SELECT name, category, price,\n  round(avg(price) OVER (PARTITION BY category), 2) AS cat_avg\nFROM products\nORDER BY category, price DESC;"
+      },
+      {
+        "label": "rank and dense_rank: ties share a place",
+        "sql": "SELECT id, quantity,\n  rank() OVER (ORDER BY quantity DESC),\n  dense_rank() OVER (ORDER BY quantity DESC)\nFROM orders\nORDER BY quantity DESC, id\nLIMIT 8;"
+      },
+      {
+        "label": "row_number: count inside every category",
+        "sql": "SELECT name, category, price,\n  row_number() OVER (PARTITION BY category ORDER BY price DESC) AS pos\nFROM products\nORDER BY category, pos;"
+      },
+      {
+        "label": "Window function in WHERE (error)",
+        "sql": "SELECT name, category, price\nFROM products\nWHERE row_number() OVER (PARTITION BY category ORDER BY price DESC) = 1;"
+      },
+      {
+        "label": "Top product of each category: rank in WITH, filter outside",
+        "sql": "WITH ranked AS (\n  SELECT name, category, price,\n    row_number() OVER (PARTITION BY category ORDER BY price DESC) AS pos\n  FROM products\n)\nSELECT category, name, price\nFROM ranked\nWHERE pos = 1\nORDER BY category;"
+      },
+      {
+        "label": "Running total: Ada's orders",
+        "sql": "SELECT o.id, o.ordered_on, o.quantity * p.price AS amount,\n  sum(o.quantity * p.price) OVER (ORDER BY o.ordered_on) AS so_far\nFROM orders o JOIN products p ON p.id = o.product_id\nWHERE o.customer_id = 1\nORDER BY o.ordered_on;"
+      },
+      {
+        "label": "lag: days since the previous order",
+        "sql": "SELECT id, ordered_on,\n  ordered_on - lag(ordered_on) OVER (ORDER BY ordered_on) AS days\nFROM orders\nWHERE customer_id = 1\nORDER BY ordered_on;"
+      }
+    ],
+    "exercise": {
+      "task": "Find the biggest single order of every customer: the customer's name, the order id and the amount (quantity times price). Number each customer's orders by amount with row_number() in a WITH step, then keep number one. Who placed the biggest orders of all?",
+      "answer": "WITH amounts AS (\n  SELECT o.id, c.name, o.quantity * p.price AS amount,\n    row_number() OVER (PARTITION BY o.customer_id\n      ORDER BY o.quantity * p.price DESC) AS pos\n  FROM orders o\n  JOIN customers c ON c.id = o.customer_id\n  JOIN products p ON p.id = o.product_id\n)\nSELECT name, id, amount FROM amounts\nWHERE pos = 1\nORDER BY amount DESC, name;\n9 rows: Alan (order 7) and Margaret (order 17) share the top with 59.00 (headphones), then Grace 39.90, Linus 39.90, Ada 26.97, Katherine 25.00, Barbara 15.00, Edsger 12.80, Tim 12.00."
+    }
   }
 }

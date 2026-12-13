@@ -121,8 +121,15 @@ export function error(e, sql) {
     const lineNo = before.split("\n").length;
     const lineText = sql.split("\n")[lineNo - 1];
     const col = before.length - before.lastIndexOf("\n") - 1;
-    const prefix = `LINE ${lineNo}: `;
-    lines.push(prefix + lineText, " ".repeat(prefix.length + col) + "^");
+    // long lines are cut like libpq's reportErrorPosition: at most 60 columns, keep 10 to the right of the error
+    const DISPLAY = 60, RIGHT = 10;
+    let beg = 0, end = lineText.length;
+    if (end - beg > DISPLAY) {
+      if (beg + DISPLAY >= col + RIGHT) end = beg + DISPLAY;
+      else { end = Math.min(end, col + RIGHT); beg = Math.max(beg, end - DISPLAY); }
+    }
+    const prefix = `LINE ${lineNo}: ` + (beg > 0 ? "..." : "");
+    lines.push(prefix + lineText.slice(beg, end) + (end < lineText.length ? "..." : ""), " ".repeat(prefix.length + col - beg) + "^");
   }
   if (e.detail) lines.push(`DETAIL:  ${e.detail}`);
   if (e.hint) lines.push(`HINT:  ${e.hint}`);

@@ -570,5 +570,75 @@
       "task": "Find the biggest single order of every customer: the customer's name, the order id and the amount (quantity times price). Number each customer's orders by amount with row_number() in a WITH step, then keep number one. Who placed the biggest orders of all?",
       "answer": "WITH amounts AS (\n  SELECT o.id, c.name, o.quantity * p.price AS amount,\n    row_number() OVER (PARTITION BY o.customer_id\n      ORDER BY o.quantity * p.price DESC) AS pos\n  FROM orders o\n  JOIN customers c ON c.id = o.customer_id\n  JOIN products p ON p.id = o.product_id\n)\nSELECT name, id, amount FROM amounts\nWHERE pos = 1\nORDER BY amount DESC, name;\n9 rows: Alan (order 7) and Margaret (order 17) share the top with 59.00 (headphones), then Grace 39.90, Linus 39.90, Ada 26.97, Katherine 25.00, Barbara 15.00, Edsger 12.80, Tim 12.00."
     }
+  },
+  "14": {
+    "title": "Going deeper: normal forms",
+    "intro": "Run the steps in order: they build a wish list the quick way, then the normalized way, add a table of cities, and finally a stored total that goes stale on purpose. Step 8 shows an error on purpose. \"Reset database\" brings the original shop back.",
+    "steps": [
+      {
+        "label": "1NF broken: one text column for all wishes",
+        "sql": "CREATE TABLE wishlist (customer text, products text);"
+      },
+      {
+        "label": "Three customers and their wishes",
+        "sql": "INSERT INTO wishlist VALUES\n  ('Ada', 'Pen, Notebook'),\n  ('Grace', 'Pencil case, Mug'),\n  ('Alan', 'Headphones');"
+      },
+      {
+        "label": "Who wished for a pen? (Grace too?)",
+        "sql": "SELECT customer, products FROM wishlist\nWHERE products LIKE '%Pen%';"
+      },
+      {
+        "label": "1NF: one row per wish, a two-column key",
+        "sql": "CREATE TABLE wishes (\n  customer_id integer REFERENCES customers,\n  product_id integer REFERENCES products,\n  added_on date NOT NULL,\n  PRIMARY KEY (customer_id, product_id)\n);"
+      },
+      {
+        "label": "Five wishes, one row each",
+        "sql": "INSERT INTO wishes VALUES\n  (1, 2, '2025-05-02'), (1, 1, '2025-05-02'),\n  (2, 7, '2025-05-03'), (2, 5, '2025-05-06'),\n  (7, 8, '2025-05-04');"
+      },
+      {
+        "label": "A join brings names and prices back for reading",
+        "sql": "SELECT c.name, p.name AS product, p.price, w.added_on\nFROM wishes w\nJOIN customers c ON c.id = w.customer_id\nJOIN products p ON p.id = w.product_id\nORDER BY w.added_on, product;"
+      },
+      {
+        "label": "Who wished for a pen? Only Ada",
+        "sql": "SELECT c.name FROM wishes w\nJOIN customers c ON c.id = w.customer_id\nJOIN products p ON p.id = w.product_id\nWHERE p.name = 'Pen';"
+      },
+      {
+        "label": "A duplicate wish is refused (error on purpose)",
+        "sql": "INSERT INTO wishes VALUES (1, 2, '2025-05-09');"
+      },
+      {
+        "label": "3NF: a table of cities",
+        "sql": "CREATE TABLE cities (\n  city text PRIMARY KEY,\n  country text NOT NULL\n);"
+      },
+      {
+        "label": "Each country stored once",
+        "sql": "INSERT INTO cities VALUES\n  ('London', 'UK'), ('New York', 'USA'), ('Boston', 'USA'),\n  ('Utrecht', 'Netherlands'), ('Helsinki', 'Finland');"
+      },
+      {
+        "label": "Customers and their countries",
+        "sql": "SELECT c.name, c.city, ci.country\nFROM customers c\nLEFT JOIN cities ci ON ci.city = c.city\nORDER BY c.id;"
+      },
+      {
+        "label": "Denormalized: a stored total in customers",
+        "sql": "ALTER TABLE customers ADD total numeric(8,2);"
+      },
+      {
+        "label": "Fill the stored total",
+        "sql": "UPDATE customers c SET total = (\n  SELECT sum(o.quantity * p.price)\n  FROM orders o JOIN products p ON p.id = o.product_id\n  WHERE o.customer_id = c.id\n);"
+      },
+      {
+        "label": "Ada orders headphones",
+        "sql": "INSERT INTO orders VALUES (21, 1, 8, 1, '2025-05-10');"
+      },
+      {
+        "label": "Stored total against the real one",
+        "sql": "SELECT c.name, c.total AS stored,\n  sum(o.quantity * p.price) AS computed\nFROM customers c\nJOIN orders o ON o.customer_id = c.id\nJOIN products p ON p.id = o.product_id\nWHERE c.id = 1\nGROUP BY c.id;"
+      }
+    ],
+    "exercise": {
+      "task": "After step 10, count the customers in each country. Join customers with cities and group by country. Which country has the most customers?",
+      "answer": "SELECT ci.country, count(*) AS customers\nFROM customers c JOIN cities ci ON ci.city = c.city\nGROUP BY ci.country\nORDER BY customers DESC, ci.country;\n4 rows: UK 3 (Ada, Alan, Tim), USA 2, Finland 1, Netherlands 1. Barbara and Katherine have no city, so the join leaves them out."
+    }
   }
 }

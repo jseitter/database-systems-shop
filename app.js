@@ -1,5 +1,6 @@
 // Shop playground: loads the shop database into PGlite and runs what the viewer types, printed like psql.
 import { PGlite } from "https://cdn.jsdelivr.net/npm/@electric-sql/pglite@0.5.16/dist/index.js";
+import { pageinspect } from "https://cdn.jsdelivr.net/npm/@electric-sql/pglite@0.5.16/dist/contrib/pageinspect.js";   // lecture 16 looks inside pages
 import { run, txMark } from "./psql.js";
 
 const $ = (id) => document.getElementById(id);
@@ -18,7 +19,7 @@ function setStatus(text, cls = "") { status.textContent = text; status.className
 // ---------- database ----------
 async function load() {
   const [schema, seed] = await Promise.all(["shop/schema.sql", "shop/seed.sql"].map((f) => fetch(f).then((r) => r.text())));
-  const fresh = new PGlite();
+  const fresh = new PGlite({ extensions: { pageinspect } });
   await fresh.exec(schema + "\n" + seed);
   return fresh;
 }

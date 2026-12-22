@@ -698,5 +698,79 @@
       "task": "After the steps, make a second table, notes2, with 100 notes of 400 characters each. How many rows fit in one block now, and how many blocks do the 100 rows need?",
       "answer": "CREATE TABLE notes2 (id integer, body text);\nINSERT INTO notes2\nSELECT g, repeat('x', 400)\nFROM generate_series(1, 100) AS g;\nSELECT count(*) AS rows,\n  pg_relation_size('notes2') / 8192 AS blocks\nFROM notes2;\n100 rows in 6 blocks. The row addresses show 18 rows per block: note 18 is (0,18), note 19 starts block 1 at (1,1). Twice the text, about half as many rows per block (34 before)."
     }
+  },
+  "16": {
+    "title": "Pages and heap files",
+    "intro": "Run the steps in order: they look inside the 8 KB pages of the shop with the pageinspect extension. You see the slots at the start of a page, the rows at its end and the free space in between, watch an UPDATE write a new row version, and watch VACUUM tidy a page while every row keeps its address. \"Reset database\" brings the original shop back.",
+    "steps": [
+      {
+        "label": "Every row has an address: (page, slot)",
+        "sql": "SELECT ctid, id, name, city FROM customers;"
+      },
+      {
+        "label": "A tool to look inside pages",
+        "sql": "CREATE EXTENSION pageinspect;"
+      },
+      {
+        "label": "The page header: where the free space starts and ends",
+        "sql": "SELECT lower, upper, special, pagesize\nFROM page_header(get_raw_page('customers', 0));"
+      },
+      {
+        "label": "The slots: where each row sits in the page",
+        "sql": "SELECT lp, lp_off, lp_len\nFROM heap_page_items(get_raw_page('customers', 0));"
+      },
+      {
+        "label": "A table for notes",
+        "sql": "CREATE TABLE notes (id integer, body text);"
+      },
+      {
+        "label": "100 notes of 200 characters each",
+        "sql": "INSERT INTO notes\nSELECT g, repeat('x', 200)\nFROM generate_series(1, 100) AS g;"
+      },
+      {
+        "label": "One note takes 232 bytes",
+        "sql": "SELECT lp, lp_off, lp_len\nFROM heap_page_items(get_raw_page('notes', 0))\nWHERE lp IN (1, 2, 34);"
+      },
+      {
+        "label": "Why note 35 did not fit: 144 bytes left",
+        "sql": "SELECT lower, upper, upper - lower AS free\nFROM page_header(get_raw_page('notes', 0));"
+      },
+      {
+        "label": "Ada moves to Cambridge",
+        "sql": "UPDATE customers SET city = 'Cambridge' WHERE id = 1;"
+      },
+      {
+        "label": "Ada has a new address",
+        "sql": "SELECT ctid, id, name, city FROM customers;"
+      },
+      {
+        "label": "The old version points to the new one",
+        "sql": "SELECT lp, lp_off, lp_len, t_ctid\nFROM heap_page_items(get_raw_page('customers', 0));"
+      },
+      {
+        "label": "Delete note 2",
+        "sql": "DELETE FROM notes WHERE id = 2;"
+      },
+      {
+        "label": "VACUUM tidies the page",
+        "sql": "VACUUM notes;"
+      },
+      {
+        "label": "Slot 2 is free, note 3 moved but kept its address",
+        "sql": "SELECT lp, lp_off, lp_len\nFROM heap_page_items(get_raw_page('notes', 0))\nWHERE lp <= 3;"
+      },
+      {
+        "label": "A new note",
+        "sql": "INSERT INTO notes VALUES (101, repeat('y', 200));"
+      },
+      {
+        "label": "The new note reuses slot 2",
+        "sql": "SELECT ctid, id FROM notes\nWHERE id IN (1, 3, 101);"
+      }
+    ],
+    "exercise": {
+      "task": "After the steps, move Grace (id 2) to Boston. What is her new address, and what does her old slot 2 point to now?",
+      "answer": "UPDATE customers SET city = 'Boston' WHERE id = 2;\nSELECT ctid, id, name, city FROM customers WHERE id = 2;\nSELECT lp, lp_off, lp_len, t_ctid\nFROM heap_page_items(get_raw_page('customers', 0))\nWHERE lp IN (2, 11);\nGrace's new version sits in slot 11: (0,11). The old version in slot 2 now points to (0,11), just like Ada's old slot 1 points to (0,10). The UPDATE did not change the old row: it wrote a new one."
+    }
   }
 }

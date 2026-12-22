@@ -1,12 +1,13 @@
 // Compares the playground's output with transcripts captured from real psql.
 // Run: node test/check.mjs <path to transcripts/*.json>   (needs: npm i @electric-sql/pglite)
 import { PGlite } from "@electric-sql/pglite";
+import { pageinspect } from "@electric-sql/pglite/contrib/pageinspect";
 import fs from "fs";
 import { run } from "../psql.js";
 const here = new URL("..", import.meta.url).pathname;
 let fail = 0;
 for (const file of process.argv.slice(2)) {
-  const db = new PGlite();
+  const db = new PGlite({ extensions: { pageinspect } });
   await db.exec(fs.readFileSync(here + "shop/schema.sql", "utf8") + fs.readFileSync(here + "shop/seed.sql", "utf8"));
   const t = JSON.parse(fs.readFileSync(file, "utf8"));
   for (const st of t.steps) {

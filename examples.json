@@ -640,5 +640,63 @@
       "task": "After step 10, count the customers in each country. Join customers with cities and group by country. Which country has the most customers?",
       "answer": "SELECT ci.country, count(*) AS customers\nFROM customers c JOIN cities ci ON ci.city = c.city\nGROUP BY ci.country\nORDER BY customers DESC, ci.country;\n4 rows: UK 3 (Ada, Alan, Tim), USA 2, Finland 1, Netherlands 1. Barbara and Katherine have no city, so the join leaves them out."
     }
+  },
+  "15": {
+    "title": "Blocks and file systems",
+    "intro": "Run the steps in order: they show that every table is a file made of 8 KB blocks, and watch a new table grow block by block, keep its blocks after a DELETE, and give them back after VACUUM. \"Reset database\" brings the original shop back.",
+    "steps": [
+      {
+        "label": "The block size of this database",
+        "sql": "SHOW block_size;"
+      },
+      {
+        "label": "Every table is at least one block",
+        "sql": "SELECT relname, pg_relation_size(oid) AS bytes\nFROM pg_class\nWHERE relname IN ('customers', 'products', 'orders')\nORDER BY relname;"
+      },
+      {
+        "label": "A new table for notes",
+        "sql": "CREATE TABLE notes (id integer, body text);"
+      },
+      {
+        "label": "100 notes of 200 characters each",
+        "sql": "INSERT INTO notes\nSELECT g, repeat('x', 200)\nFROM generate_series(1, 100) AS g;"
+      },
+      {
+        "label": "How many blocks?",
+        "sql": "SELECT count(*) AS rows,\n  pg_relation_size('notes') / 8192 AS blocks\nFROM notes;"
+      },
+      {
+        "label": "Row addresses: (block, position)",
+        "sql": "SELECT ctid, id FROM notes\nWHERE id IN (1, 2, 34, 35, 100);"
+      },
+      {
+        "label": "900 more notes",
+        "sql": "INSERT INTO notes\nSELECT g, repeat('x', 200)\nFROM generate_series(101, 1000) AS g;"
+      },
+      {
+        "label": "Rows and blocks again",
+        "sql": "SELECT count(*) AS rows,\n  pg_relation_size('notes') / 8192 AS blocks\nFROM notes;"
+      },
+      {
+        "label": "Delete 900 notes",
+        "sql": "DELETE FROM notes WHERE id > 100;"
+      },
+      {
+        "label": "The file does not shrink",
+        "sql": "SELECT count(*) AS rows,\n  pg_relation_size('notes') / 8192 AS blocks\nFROM notes;"
+      },
+      {
+        "label": "VACUUM tidies up",
+        "sql": "VACUUM notes;"
+      },
+      {
+        "label": "The empty blocks are given back",
+        "sql": "SELECT count(*) AS rows,\n  pg_relation_size('notes') / 8192 AS blocks\nFROM notes;"
+      }
+    ],
+    "exercise": {
+      "task": "After the steps, make a second table, notes2, with 100 notes of 400 characters each. How many rows fit in one block now, and how many blocks do the 100 rows need?",
+      "answer": "CREATE TABLE notes2 (id integer, body text);\nINSERT INTO notes2\nSELECT g, repeat('x', 400)\nFROM generate_series(1, 100) AS g;\nSELECT count(*) AS rows,\n  pg_relation_size('notes2') / 8192 AS blocks\nFROM notes2;\n100 rows in 6 blocks. The row addresses show 18 rows per block: note 18 is (0,18), note 19 starts block 1 at (1,1). Twice the text, about half as many rows per block (34 before)."
+    }
   }
 }

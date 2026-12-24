@@ -772,5 +772,79 @@
       "task": "After the steps, move Grace (id 2) to Boston. What is her new address, and what does her old slot 2 point to now?",
       "answer": "UPDATE customers SET city = 'Boston' WHERE id = 2;\nSELECT ctid, id, name, city FROM customers WHERE id = 2;\nSELECT lp, lp_off, lp_len, t_ctid\nFROM heap_page_items(get_raw_page('customers', 0))\nWHERE lp IN (2, 11);\nGrace's new version sits in slot 11: (0,11). The old version in slot 2 now points to (0,11), just like Ada's old slot 1 points to (0,10). The UPDATE did not change the old row: it wrote a new one."
     }
+  },
+  "17": {
+    "title": "The buffer pool",
+    "intro": "Run the steps in order: they look into PostgreSQL's buffer pool with the pg_buffercache extension. You see which pages of a table sit in memory, which are dirty, how a CHECKPOINT writes them, how EXPLAIN counts hits and misses, and how a dirty page is written before it leaves memory. \"Reset database\" brings the original shop back.",
+    "steps": [
+      {
+        "label": "How big is the buffer pool?",
+        "sql": "SHOW shared_buffers;"
+      },
+      {
+        "label": "A tool to look into the buffer pool",
+        "sql": "CREATE EXTENSION pg_buffercache;"
+      },
+      {
+        "label": "16,384 buffers of 8 KB each",
+        "sql": "SELECT count(*) AS buffers FROM pg_buffercache;"
+      },
+      {
+        "label": "A table for notes",
+        "sql": "CREATE TABLE notes (id integer, body text);"
+      },
+      {
+        "label": "1,000 notes of 200 characters",
+        "sql": "INSERT INTO notes\nSELECT g, repeat('x', 200)\nFROM generate_series(1, 1000) AS g;"
+      },
+      {
+        "label": "Read them once",
+        "sql": "SELECT count(*) FROM notes;"
+      },
+      {
+        "label": "Which pages are in memory, and which are dirty?",
+        "sql": "SELECT count(*) AS pages,\n       count(*) FILTER (WHERE isdirty) AS dirty\nFROM pg_buffercache\nWHERE relfilenode = pg_relation_filenode('notes');"
+      },
+      {
+        "label": "Write all dirty pages to disk",
+        "sql": "CHECKPOINT;"
+      },
+      {
+        "label": "Still in memory, but clean now",
+        "sql": "SELECT count(*) AS pages,\n       count(*) FILTER (WHERE isdirty) AS dirty\nFROM pg_buffercache\nWHERE relfilenode = pg_relation_filenode('notes');"
+      },
+      {
+        "label": "Throw the notes pages out of memory",
+        "sql": "SELECT * FROM pg_buffercache_evict_relation('notes');"
+      },
+      {
+        "label": "Read the table: every page is a miss",
+        "sql": "EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF)\nSELECT count(*) FROM notes;"
+      },
+      {
+        "label": "Read it again: every page is a hit",
+        "sql": "EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF)\nSELECT count(*) FROM notes;"
+      },
+      {
+        "label": "How often was each page used?",
+        "sql": "SELECT usagecount, count(*) AS pages\nFROM pg_buffercache\nWHERE relfilenode = pg_relation_filenode('notes')\nGROUP BY usagecount;"
+      },
+      {
+        "label": "Change one note",
+        "sql": "UPDATE notes SET body = 'changed' WHERE id = 1;"
+      },
+      {
+        "label": "Only page 0 is dirty",
+        "sql": "SELECT relblocknumber AS page, isdirty, usagecount\nFROM pg_buffercache\nWHERE relfilenode = pg_relation_filenode('notes')\n  AND isdirty;"
+      },
+      {
+        "label": "Evict again: the dirty page is written first",
+        "sql": "SELECT * FROM pg_buffercache_evict_relation('notes');"
+      }
+    ],
+    "exercise": {
+      "task": "After the steps, the notes pages are out of memory again. Look for one note: SELECT * FROM notes WHERE id = 500, with EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF) in front. Run it twice. How many pages are read from disk, how many are hits, and why so many for one note?",
+      "answer": "EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF)\nSELECT * FROM notes WHERE id = 500;\nFirst run: shared read=30, all 30 pages are misses. Second run: shared hit=30, all 30 pages come from the buffer pool. One note, but every page is read: the table is a heap, so note 500 could be on any page (a sequential scan, lecture 16). An index fixes that in lecture 20.\n(dirtied=1 in the first run: while reading, PostgreSQL also noted in page 0 that the UPDATE of note 1 is finished. That small mark changes the page, so it is dirty again.)"
+    }
   }
 }

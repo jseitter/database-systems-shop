@@ -846,5 +846,165 @@
       "task": "After the steps, the notes pages are out of memory again. Look for one note: SELECT * FROM notes WHERE id = 500, with EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF) in front. Run it twice. How many pages are read from disk, how many are hits, and why so many for one note?",
       "answer": "EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF)\nSELECT * FROM notes WHERE id = 500;\nFirst run: shared read=30, all 30 pages are misses. Second run: shared hit=30, all 30 pages come from the buffer pool. One note, but every page is read: the table is a heap, so note 500 could be on any page (a sequential scan, lecture 16). An index fixes that in lecture 20.\n(dirtied=1 in the first run: while reading, PostgreSQL also noted in page 0 that the UPDATE of note 1 is finished. That small mark changes the page, so it is dirty again.)"
     }
+  },
+  "18": {
+    "title": "Tablespaces and datafiles",
+    "intro": "Run the steps in order: they find the files behind the shop's tables. You see the two built-in tablespaces, the folder of the database, one file per table with its free space map and visibility map, the 1 GB segment size, and a tablespace of our own that a table moves into. Your numbers (database, file numbers) differ from the video: every server counts on its own. \"Reset database\" brings the original shop back.",
+    "steps": [
+      {
+        "label": "Which tablespaces are there?",
+        "sql": "SELECT oid, spcname FROM pg_tablespace;"
+      },
+      {
+        "label": "The number of our database",
+        "sql": "SELECT oid AS database\nFROM pg_database\nWHERE datname = current_database();"
+      },
+      {
+        "label": "Where are the files of the shop tables?",
+        "sql": "SELECT relname, relfilenode, pg_relation_filepath(oid) AS file\nFROM pg_class\nWHERE relname IN ('customers', 'products', 'orders')\nORDER BY relfilenode;"
+      },
+      {
+        "label": "The list of databases lives in global",
+        "sql": "SELECT pg_relation_filepath('pg_database');"
+      },
+      {
+        "label": "A table for notes",
+        "sql": "CREATE TABLE notes (id integer, body text);"
+      },
+      {
+        "label": "1,000 notes of 200 characters",
+        "sql": "INSERT INTO notes\nSELECT g, repeat('x', 200)\nFROM generate_series(1, 1000) AS g;"
+      },
+      {
+        "label": "How big is each file of the table?",
+        "sql": "SELECT pg_relation_size('notes', 'main') AS main,\n       pg_relation_size('notes', 'fsm') AS fsm,\n       pg_relation_size('notes', 'vm') AS vm;"
+      },
+      {
+        "label": "VACUUM the table",
+        "sql": "VACUUM notes;"
+      },
+      {
+        "label": "The sizes again: now with a visibility map",
+        "sql": "SELECT pg_relation_size('notes', 'main') AS main,\n       pg_relation_size('notes', 'fsm') AS fsm,\n       pg_relation_size('notes', 'vm') AS vm;"
+      },
+      {
+        "label": "The files of one table",
+        "sql": "SELECT f AS file\nFROM pg_ls_dir('base/' || (SELECT oid FROM pg_database\n                          WHERE datname = current_database())) AS f\nWHERE f LIKE pg_relation_filenode('notes')::text || '%'\nORDER BY f;"
+      },
+      {
+        "label": "How big can one file get?",
+        "sql": "SHOW segment_size;"
+      },
+      {
+        "label": "A tablespace of our own (in /tmp)",
+        "sql": "CREATE TABLESPACE fast LOCATION '/tmp';"
+      },
+      {
+        "label": "The list of tablespaces again",
+        "sql": "SELECT spcname, pg_tablespace_location(oid) AS location\nFROM pg_tablespace;"
+      },
+      {
+        "label": "Move the notes into it",
+        "sql": "ALTER TABLE notes SET TABLESPACE fast;"
+      },
+      {
+        "label": "Where is its file now?",
+        "sql": "SELECT pg_relation_filepath('notes');"
+      },
+      {
+        "label": "Are the notes still all there?",
+        "sql": "SELECT count(*) FROM notes;"
+      }
+    ],
+    "exercise": {
+      "task": "After the steps, copy the orders into a new table old_orders, created right inside the tablespace fast (CREATE TABLE ... TABLESPACE fast AS SELECT ...). Where is its file? Then move it back to pg_default with ALTER TABLE. Where is the file now, and did the file number change?",
+      "answer": "CREATE TABLE old_orders TABLESPACE fast AS SELECT * FROM orders;\nSELECT pg_relation_filepath('old_orders');\nALTER TABLE old_orders SET TABLESPACE pg_default;\nSELECT pg_relation_filepath('old_orders');\nFirst the file is in pg_tblspc/<number of fast>/PG_18_.../<database>/<file number>: inside the tablespace fast, in /tmp. After the move it is in base/<database>/<new file number>. Yes, the number changed: moving copies every page into a new file and deletes the old one. The table keeps its name and its oid; only its file number (relfilenode) is new."
+    }
+  },
+  "19": {
+    "title": "The write-ahead log and crash recovery",
+    "intro": "Run the steps in order: they look into the write-ahead log of the shop. You see the WAL position and its 16 MB files, the settings for durability and checkpoints, a checkpoint by hand, and the WAL records of three changes, one of them rolled back. The first change after a checkpoint brings a full copy of the page. Your numbers (WAL positions, sizes) differ from the video, and here fsync is off: a database in your browser has no real disk to wait for. \"Reset database\" brings the original shop back.",
+    "steps": [
+      {
+        "label": "Where is the WAL right now?",
+        "sql": "SELECT pg_current_wal_lsn();"
+      },
+      {
+        "label": "The WAL files: 16 MB each",
+        "sql": "SELECT name, size FROM pg_ls_waldir() ORDER BY name;"
+      },
+      {
+        "label": "Settings for durability and checkpoints",
+        "sql": "SELECT name, setting, unit FROM pg_settings\nWHERE name IN ('fsync', 'synchronous_commit', 'full_page_writes',\n               'checkpoint_timeout', 'max_wal_size');"
+      },
+      {
+        "label": "An extension to read the WAL",
+        "sql": "CREATE EXTENSION pg_walinspect;"
+      },
+      {
+        "label": "And one to read pages (lecture 16)",
+        "sql": "CREATE EXTENSION pageinspect;"
+      },
+      {
+        "label": "A checkpoint, by hand",
+        "sql": "CHECKPOINT;"
+      },
+      {
+        "label": "Where recovery would start",
+        "sql": "SELECT redo_lsn FROM pg_control_checkpoint();"
+      },
+      {
+        "label": "Ada moves to Cambridge",
+        "sql": "UPDATE customers SET city = 'Cambridge' WHERE id = 1;"
+      },
+      {
+        "label": "Start a transaction",
+        "sql": "BEGIN;"
+      },
+      {
+        "label": "Grace moves to Paris ...",
+        "sql": "UPDATE customers SET city = 'Paris' WHERE id = 2;"
+      },
+      {
+        "label": "... or not: roll it back",
+        "sql": "ROLLBACK;"
+      },
+      {
+        "label": "Ada moves on to Oxford",
+        "sql": "UPDATE customers SET city = 'Oxford' WHERE id = 1;"
+      },
+      {
+        "label": "The records since the checkpoint",
+        "sql": "SELECT start_lsn, resource_manager, record_type\nFROM pg_get_wal_records_info(\n       (SELECT redo_lsn FROM pg_control_checkpoint()), pg_current_wal_lsn())\nWHERE resource_manager IN ('Heap', 'Transaction');"
+      },
+      {
+        "label": "The records for the customers table",
+        "sql": "SELECT start_lsn, record_type,\n       block_data_length AS data, block_fpi_length AS full_page\nFROM pg_get_wal_block_info(\n       (SELECT redo_lsn FROM pg_control_checkpoint()), pg_current_wal_lsn())\nWHERE relfilenode = pg_relation_filenode('customers');"
+      },
+      {
+        "label": "The page remembers its last change",
+        "sql": "SELECT lsn AS page_lsn, pg_current_wal_lsn()\nFROM page_header(get_raw_page('customers', 0));"
+      },
+      {
+        "label": "A bigger change: all orders",
+        "sql": "UPDATE orders SET quantity = quantity + 1;"
+      },
+      {
+        "label": "WAL since the checkpoint",
+        "sql": "SELECT pg_size_pretty(pg_current_wal_lsn() - redo_lsn) AS since_checkpoint\nFROM pg_control_checkpoint();"
+      },
+      {
+        "label": "Another checkpoint",
+        "sql": "CHECKPOINT;"
+      },
+      {
+        "label": "WAL since the checkpoint, again",
+        "sql": "SELECT pg_size_pretty(pg_current_wal_lsn() - redo_lsn) AS since_checkpoint\nFROM pg_control_checkpoint();"
+      }
+    ],
+    "exercise": {
+      "task": "After the steps, add a new customer: INSERT INTO customers VALUES (13, 'Hedy', 'Vienna'). Then list all WAL records since the last checkpoint with pg_get_wal_records_info, without the WHERE. Which records did your one INSERT write, and why is the heap record so big?",
+      "answer": "INSERT INTO customers VALUES (13, 'Hedy', 'Vienna');\nSELECT start_lsn, resource_manager, record_type, record_length\nFROM pg_get_wal_records_info(\n       (SELECT redo_lsn FROM pg_control_checkpoint()), pg_current_wal_lsn());\nFirst come the records of the checkpoint itself (CHECKPOINT_REDO, RUNNING_XACTS, CHECKPOINT_ONLINE). Then your INSERT wrote three records: Heap INSERT for the row, Btree INSERT_LEAF for the index of the primary key (indexes come in lecture 20), and Transaction COMMIT. The Heap record is several hundred bytes, not a few dozen, because it is the first change of that page after the checkpoint: it carries a full copy of the page (pg_get_wal_block_info shows it in block_fpi_length)."
+    }
   }
 }

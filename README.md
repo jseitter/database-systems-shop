@@ -22,12 +22,16 @@ From this folder:
 
 ```sh
 docker run -d --name shop -e POSTGRES_PASSWORD=shop -e POSTGRES_DB=shop \
-  -v "$PWD/shop:/docker-entrypoint-initdb.d:ro" postgres:17
+  -v "$PWD/shop:/docker-entrypoint-initdb.d:ro" postgres:18
 docker exec -it shop psql -U postgres -d shop
 ```
 
 The two files in `shop/` are loaded on the first start (in name order: `schema.sql`, then `seed.sql`).
 To start over with fresh data: `docker rm -f shop` and run the first command again.
+
+Lecture 18 creates a tablespace in `/tmp`. In Docker, PostgreSQL may only use that folder after `docker exec -u root shop chown postgres /tmp`.
+
+Lecture 19 reads the write-ahead log. On a real server fsync is on; in the browser playground it is off, because there is no real disk to wait for.
 
 ### With an existing PostgreSQL
 
@@ -54,7 +58,7 @@ To start over: `dropdb shop` and repeat.
 The playground prints results in psql's format and is checked against real psql output, but it is not psql:
 
 - Only the meta-commands `\d`, `\d NAME`, `\dt` and `\?` are available.
-- It runs PostgreSQL 18 (the lectures show PostgreSQL 17). For everything in the lectures the results are the same.
+- It runs PostgreSQL 18, like the lectures from 17 on (lectures up to 16 show PostgreSQL 17, with the same results). Object numbers such as the database oid or a table's file number differ from the lectures: every server counts on its own.
 - The data lives in your browser tab: reloading the page starts again with fresh data.
 
 ## Licence

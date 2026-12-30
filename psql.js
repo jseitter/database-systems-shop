@@ -89,7 +89,7 @@ export function table(fields, rows, { title, footer = true } = {}) {
 
 // The status line psql prints after a statement without a result table (INSERT 0 1, CREATE TABLE, ...).
 // CREATE TABLE name AS SELECT ...: psql reports the copied rows ("SELECT 20"); PGlite does not, so run() counts them
-const CTAS = /^\s*CREATE\s+(?:(?:TEMP|TEMPORARY|UNLOGGED)\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?("[^"]+"|[\w.]+)(?:\s*\([^)]*\))?\s+AS\s+\(?\s*(?:SELECT|WITH|VALUES|TABLE)\b/i;
+const CTAS = /^\s*CREATE\s+(?:(?:TEMP|TEMPORARY|UNLOGGED)\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?("[^"]+"|[\w.]+)(?:\s*\([^)]*\))?(?:\s+TABLESPACE\s+("[^"]+"|\w+))?\s+AS\s+\(?\s*(?:SELECT|WITH|VALUES|TABLE)\b/i;
 const ctasTable = (sql) => (sql.replace(/--[^\n]*/g, "").replace(/\/\*[\s\S]*?\*\//g, "").match(CTAS) || [])[1];
 
 export function tag(sql, res) {
@@ -104,7 +104,7 @@ export function tag(sql, res) {
   if (a === "ABORT") return "ROLLBACK";
   if (ctasTable(sql)) return `SELECT ${n}`;   // run() puts the copied row count into affectedRows
   if (["CREATE", "DROP", "ALTER"].includes(a)) {
-    const kinds = ["TABLE", "INDEX", "VIEW", "SEQUENCE", "SCHEMA", "FUNCTION", "TYPE", "EXTENSION", "TRIGGER", "DATABASE"];
+    const kinds = ["TABLE", "INDEX", "VIEW", "SEQUENCE", "SCHEMA", "FUNCTION", "TYPE", "EXTENSION", "TRIGGER", "DATABASE", "TABLESPACE"];
     let k = words.slice(1).find((x) => kinds.includes(x));
     if (words.slice(1, 4).join(" ").includes("MATERIALIZED")) k = "MATERIALIZED VIEW";
     return k ? `${a} ${k}` : a;

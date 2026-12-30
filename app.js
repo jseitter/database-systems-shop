@@ -2,6 +2,7 @@
 import { PGlite } from "https://cdn.jsdelivr.net/npm/@electric-sql/pglite@0.5.16/dist/index.js";
 import { pageinspect } from "https://cdn.jsdelivr.net/npm/@electric-sql/pglite@0.5.16/dist/contrib/pageinspect.js";
 import { pg_buffercache } from "https://cdn.jsdelivr.net/npm/@electric-sql/pglite@0.5.16/dist/contrib/pg_buffercache.js";   // lecture 17 looks into the buffer pool
+import { pg_walinspect } from "https://cdn.jsdelivr.net/npm/@electric-sql/pglite@0.5.16/dist/contrib/pg_walinspect.js";   // lecture 19 reads the write-ahead log
 import { run, txMark } from "./psql.js";
 
 const $ = (id) => document.getElementById(id);
@@ -20,7 +21,7 @@ function setStatus(text, cls = "") { status.textContent = text; status.className
 // ---------- database ----------
 async function load() {
   const [schema, seed] = await Promise.all(["shop/schema.sql", "shop/seed.sql"].map((f) => fetch(f).then((r) => r.text())));
-  const fresh = new PGlite({ extensions: { pageinspect, pg_buffercache } });
+  const fresh = new PGlite({ extensions: { pageinspect, pg_buffercache, pg_walinspect } });
   await fresh.exec(schema + "\n" + seed);
   return fresh;
 }

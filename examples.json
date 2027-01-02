@@ -1006,5 +1006,185 @@
       "task": "After the steps, add a new customer: INSERT INTO customers VALUES (13, 'Hedy', 'Vienna'). Then list all WAL records since the last checkpoint with pg_get_wal_records_info, without the WHERE. Which records did your one INSERT write, and why is the heap record so big?",
       "answer": "INSERT INTO customers VALUES (13, 'Hedy', 'Vienna');\nSELECT start_lsn, resource_manager, record_type, record_length\nFROM pg_get_wal_records_info(\n       (SELECT redo_lsn FROM pg_control_checkpoint()), pg_current_wal_lsn());\nFirst come the records of the checkpoint itself (CHECKPOINT_REDO, RUNNING_XACTS, CHECKPOINT_ONLINE). Then your INSERT wrote three records: Heap INSERT for the row, Btree INSERT_LEAF for the index of the primary key (indexes come in lecture 20), and Transaction COMMIT. The Heap record is several hundred bytes, not a few dozen, because it is the first change of that page after the checkpoint: it carries a full copy of the page (pg_get_wal_block_info shows it in block_fpi_length)."
     }
+  },
+  "20": {
+    "title": "Indexes and B-trees",
+    "intro": "Run the steps in order. They build a table of a million newsletter subscribers and search it for one email: first with a full scan, then with a B-tree index. EXPLAIN (ANALYZE, BUFFERS) shows how many pages each search read (lecture 22 explains EXPLAIN in full); \"hit\" and \"read\" together are the pages. With pageinspect you then look at the tree itself: its depth, its root and one leaf. Creating the table takes a few seconds. How the pages split into hit and read differs from the video; the totals are the same. \"Reset database\" brings the original shop back.",
+    "steps": [
+      {
+        "label": "The shop already has indexes: one per primary key",
+        "sql": "SELECT tablename, indexname FROM pg_indexes\nWHERE schemaname = 'public' ORDER BY tablename;"
+      },
+      {
+        "label": "A million newsletter subscribers (takes a few seconds)",
+        "sql": "CREATE TABLE subscribers AS\nSELECT g AS id, 'fan' || g || '@example.com' AS email\nFROM generate_series(1, 1000000) AS g;"
+      },
+      {
+        "label": "Collect statistics for the planner (lecture 23)",
+        "sql": "ANALYZE subscribers;"
+      },
+      {
+        "label": "How big is the table? Size and pages",
+        "sql": "SELECT pg_size_pretty(pg_relation_size('subscribers')) AS size,\n       pg_relation_size('subscribers') / 8192 AS pages;"
+      },
+      {
+        "label": "Find one email without an index: a full scan",
+        "sql": "EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF)\nSELECT * FROM subscribers WHERE email = 'fan424242@example.com';"
+      },
+      {
+        "label": "Create a B-tree index on email",
+        "sql": "CREATE INDEX ON subscribers (email);"
+      },
+      {
+        "label": "The same search with the index",
+        "sql": "EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF)\nSELECT * FROM subscribers WHERE email = 'fan424242@example.com';"
+      },
+      {
+        "label": "How big is the index?",
+        "sql": "SELECT pg_size_pretty(pg_relation_size('subscribers_email_idx')) AS index_size;"
+      },
+      {
+        "label": "pageinspect from lecture 16, to look at index pages",
+        "sql": "CREATE EXTENSION pageinspect;"
+      },
+      {
+        "label": "How deep is the tree? (level 2 = three levels)",
+        "sql": "SELECT root, level FROM bt_metap('subscribers_email_idx');"
+      },
+      {
+        "label": "The root page: how many children?",
+        "sql": "SELECT type, live_items, btpo_level AS level\nFROM bt_page_stats('subscribers_email_idx', 164);"
+      },
+      {
+        "label": "A leaf page: how many emails?",
+        "sql": "SELECT type, live_items, avg_item_size\nFROM bt_page_stats('subscribers_email_idx', 1);"
+      },
+      {
+        "label": "A primary key creates its own index",
+        "sql": "ALTER TABLE subscribers ADD PRIMARY KEY (id);"
+      },
+      {
+        "label": "Both indexes of the table",
+        "sql": "SELECT indexname FROM pg_indexes WHERE tablename = 'subscribers';"
+      },
+      {
+        "label": "A range: ids 1000 to 1100",
+        "sql": "EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF)\nSELECT * FROM subscribers WHERE id BETWEEN 1000 AND 1100;"
+      },
+      {
+        "label": "A condition that matches almost every row",
+        "sql": "EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF)\nSELECT * FROM subscribers WHERE id > 100;"
+      },
+      {
+        "label": "A function on the column: the index does not help",
+        "sql": "EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF)\nSELECT * FROM subscribers WHERE lower(email) = 'fan424242@example.com';"
+      },
+      {
+        "label": "An index on lower(email)",
+        "sql": "CREATE INDEX ON subscribers (lower(email));"
+      },
+      {
+        "label": "Statistics for the new index",
+        "sql": "ANALYZE subscribers;"
+      },
+      {
+        "label": "The same search, now with the expression index",
+        "sql": "EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF)\nSELECT * FROM subscribers WHERE lower(email) = 'fan424242@example.com';"
+      }
+    ],
+    "exercise": {
+      "task": "After the steps, look at the index of the primary key, subscribers_pkey. How deep is it? How many ids fit into one of its leaf pages, compared to the 204 emails of the email index? How big is it? And how many pages does a search for id 777777 read?",
+      "answer": "SELECT root, level FROM bt_metap('subscribers_pkey');\nSELECT type, live_items, avg_item_size FROM bt_page_stats('subscribers_pkey', 1);\nSELECT pg_size_pretty(pg_relation_size('subscribers_pkey'));\nEXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF)\nSELECT * FROM subscribers WHERE id = 777777;\nLevel 2, so three levels, like the email index. But a leaf holds 367 ids instead of 204 emails: an entry for an integer takes 16 bytes, an entry for an email about 32. So the index is only 21 MB instead of 39 MB, and its root needs only 10 children instead of 32. The search reads 4 pages: root, inner page, leaf, and the table page with the row. Smaller keys make a smaller tree; for a few billion rows, that can save a whole level."
+    }
+  },
+  "21": {
+    "title": "Index types",
+    "intro": "Run the steps in order. They build a log of a million visits to the shop's website, one every three seconds, and try a different kind of index for each kind of search: a hash index for one session, a BRIN index for the newest visits, bitmap scans that combine two indexes, a GIN index for words in the search box entries, and a GiST index that keeps the delivery van from being booked twice. EXPLAIN (ANALYZE, BUFFERS) shows how many pages each search read (lecture 22 explains EXPLAIN in full); \"hit\" and \"read\" together are the pages. Creating the table and the indexes takes a few seconds each. \"Reset database\" brings the original shop back.",
+    "steps": [
+      {
+        "label": "A log of a million website visits, in time order (takes a few seconds)",
+        "sql": "CREATE TABLE visits AS\nSELECT g AS id,\n       timestamp '2026-12-01' + g * interval '3 seconds' AS at,\n       1 + (g * 37) % 50000 AS customer_id,\n       md5(g::text) AS session,\n       CASE WHEN g % 100000 = 0 THEN 'red umbrella'\n            WHEN g % 10 = 0 THEN (ARRAY['red','blue','green','black'])[1 + g % 4]\n                 || ' ' || (ARRAY['shoes','shirt','mug','lamp','desk','chair','pen'])[1 + g % 7]\n       END AS search\nFROM generate_series(1, 1000000) AS g;"
+      },
+      {
+        "label": "Collect statistics for the planner (lecture 23)",
+        "sql": "ANALYZE visits;"
+      },
+      {
+        "label": "A hash index on the session",
+        "sql": "CREATE INDEX visits_session_hash ON visits USING hash (session);"
+      },
+      {
+        "label": "Find one session: an index scan with the hash index",
+        "sql": "EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF)\nSELECT * FROM visits WHERE session = md5('424242');"
+      },
+      {
+        "label": "A range of sessions: the hash index cannot help",
+        "sql": "EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF)\nSELECT * FROM visits WHERE session < '0001';"
+      },
+      {
+        "label": "For comparison: a B-tree on the same column",
+        "sql": "CREATE INDEX visits_session_btree ON visits (session);"
+      },
+      {
+        "label": "A BRIN index on the time",
+        "sql": "CREATE INDEX visits_at_brin ON visits USING brin (at);"
+      },
+      {
+        "label": "The newest visits: a bitmap scan with the BRIN index",
+        "sql": "EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF)\nSELECT count(*) FROM visits WHERE at >= '2027-01-04 17:00';"
+      },
+      {
+        "label": "For comparison: a B-tree on the time",
+        "sql": "CREATE INDEX visits_at_btree ON visits (at);"
+      },
+      {
+        "label": "The table and its indexes: how big is each one?",
+        "sql": "SELECT relname, pg_size_pretty(pg_relation_size(oid)) AS size\nFROM pg_class WHERE relname LIKE 'visits%'\nORDER BY pg_relation_size(oid) DESC;"
+      },
+      {
+        "label": "Drop the B-tree on the time again",
+        "sql": "DROP INDEX visits_at_btree;"
+      },
+      {
+        "label": "A B-tree on the customer",
+        "sql": "CREATE INDEX ON visits (customer_id);"
+      },
+      {
+        "label": "One customer's visits: a bitmap scan, pages in order",
+        "sql": "EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF)\nSELECT * FROM visits WHERE customer_id = 4242;"
+      },
+      {
+        "label": "One customer OR one session: two indexes, one BitmapOr",
+        "sql": "EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF)\nSELECT * FROM visits WHERE customer_id = 4242 OR session = md5('7');"
+      },
+      {
+        "label": "A GIN index for full-text search in the search box entries",
+        "sql": "CREATE INDEX ON visits USING gin (to_tsvector('english', search));"
+      },
+      {
+        "label": "Statistics for the new index",
+        "sql": "ANALYZE visits;"
+      },
+      {
+        "label": "Who searched for an umbrella?",
+        "sql": "EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF)\nSELECT id, at, search FROM visits\nWHERE to_tsvector('english', search) @@ to_tsquery('english', 'umbrella');"
+      },
+      {
+        "label": "The delivery van: no two bookings may overlap (GiST)",
+        "sql": "CREATE TABLE van_slots (\n  hours int4range,\n  EXCLUDE USING gist (hours WITH &&)\n);"
+      },
+      {
+        "label": "Book the van from 10 to 12",
+        "sql": "INSERT INTO van_slots VALUES ('[10,12)');"
+      },
+      {
+        "label": "Book it from 11 to 13: the GiST index says no",
+        "sql": "INSERT INTO van_slots VALUES ('[11,13)');"
+      }
+    ],
+    "exercise": {
+      "task": "After the steps, copy the visits in a different order: CREATE TABLE visits_shuffled AS SELECT * FROM visits ORDER BY session; Give the copy a BRIN index on at, run ANALYZE, and search for the newest visits again (at >= '2027-01-04 17:00'). Does PostgreSQL use the BRIN index? Force it with SET enable_seqscan = off; and look at the pages. Why does the same index fail on the same rows?",
+      "answer": "CREATE TABLE visits_shuffled AS SELECT * FROM visits ORDER BY session;\nCREATE INDEX ON visits_shuffled USING brin (at);\nANALYZE visits_shuffled;\nEXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF)\nSELECT count(*) FROM visits_shuffled WHERE at >= '2027-01-04 17:00';\nSET enable_seqscan = off;\n-- the same EXPLAIN again\nThe planner chooses a sequential scan. Forced to use the index, it reads every page of the table (Heap Blocks: lossy=10496) and throws away 999,599 rows. The rows are the same, but their order is not: sorted by session, every block range holds visits from the whole month, so every range's minimum and maximum include the newest hour. A BRIN index only stores the smallest and largest value per block range, so it only helps when the table's physical order follows the column, like a log that only ever appends. RESET enable_seqscan; turns the planner back to normal."
+    }
   }
 }
